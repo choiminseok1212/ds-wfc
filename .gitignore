@@ -1,0 +1,7 @@
+.env
+config.ini
+data/*
+!data/.gitkeep
+certs/*
+!certs/.gitkeep
+__pycache__/

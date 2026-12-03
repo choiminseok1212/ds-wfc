@@ -1,0 +1,15 @@
+# PokeGateway (patched) — Nintendo WFC replacement for Gen 4/5 Pokemon.
+# Host networking so matchmaking / NAT negotiation see real client addresses.
+services:
+  pokegateway:
+    build: .
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./data:/app/data
+      - ./dlc:/app/dlc:ro
+      - ./certs:/app/certs:ro
+      - ./config.ini:/app/config.ini:ro
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }

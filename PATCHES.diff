@@ -1,0 +1,116 @@
+diff --git a/pokegateway/config.py b/pokegateway/config.py
+index 484c055..83564cb 100644
+--- a/pokegateway/config.py
++++ b/pokegateway/config.py
+@@ -54,6 +54,9 @@ class Config:
+     # Resolve every A query to this server (like Entralinked). A dedicated WFC
+     # DNS wants this so no console request escapes to the real internet.
+     dns_redirect_all: bool = True
++    # Forward non-Nintendo lookups upstream. Turn off on a public server so it
++    # is not an open resolver (non-Nintendo names get REFUSED instead).
++    dns_forward: bool = True
+     redirect_domains: list = field(default_factory=lambda: list(DEFAULT_REDIRECT_DOMAINS))
+ 
+     http_port: int = 80
+@@ -124,6 +127,7 @@ def load_config(path=None) -> Config:
+     get("dns", "enabled", bool, "dns_enabled")
+     get("dns", "port", int, "dns_port")
+     get("dns", "redirect_all", bool, "dns_redirect_all")
++    get("dns", "forward", bool, "dns_forward")
+     get("dns", "upstream", str, "dns_upstream")
+     get("dns", "upstream_port", int, "dns_upstream_port")
+     get("dns", "ttl", int, "dns_ttl")
+diff --git a/pokegateway/dls1.py b/pokegateway/dls1.py
+index ae1b8f2..1c2ffc7 100644
+--- a/pokegateway/dls1.py
++++ b/pokegateway/dls1.py
+@@ -99,9 +99,21 @@ class DLS1:
+                 continue
+         return out
+ 
+-    def _pick_by_date(self, entries, post):
++    def _pick_by_date(self, entries, post, folder=None):
+         if not entries:
+             return []
++        # Admin override: <folder>/_current.txt names the one gift to hand out
++        # ("none" = distribute nothing). Falls back to the DS-date rotation.
++        if folder:
++            cur = os.path.join(folder, "_current.txt")
++            if os.path.isfile(cur):
++                with open(cur, "r", encoding="latin-1") as fh:
++                    want = fh.read().strip()
++                if want.lower() == "none":
++                    return []
++                for e in entries:
++                    if e[0] == want:
++                        return [e]
+         index = None
+         nas = self.db.get_authtoken(post.get("token", "")) if self.db else None
+         devtime = (nas or {}).get("devtime", "")
+@@ -112,7 +124,7 @@ class DLS1:
+             index = random.randrange(len(entries))
+         return [entries[index]]
+ 
+-    def _select(self, entries, post):
++    def _select(self, entries, post, folder=None):
+         """Return (entries to list, count to report)."""
+         gamecd = post.get("gamecd", "")
+         attr1 = post.get("attr1", "")
+@@ -121,7 +133,7 @@ class DLS1:
+             filtered = self._filter_gen5_game(filtered, post.get("rhgamecd", ""))
+             return self._pick_by_date(filtered, post), len(filtered)
+         if gamecd[:3] in GEN4_PREFIXES:
+-            picked = self._pick_by_date(filtered, post)
++            picked = self._pick_by_date(filtered, post, folder)
+             return picked, len(picked)
+         offset = int(post.get("offset", "0") or 0)
+         num = int(post.get("num", "0") or 0) or len(filtered)
+@@ -146,7 +158,7 @@ class DLS1:
+         headers = {"X-DLS-Host": "http://127.0.0.1/"}
+ 
+         if action in ("count", "list"):
+-            listed, count = self._select(self._entries(path), post)
++            listed, count = self._select(self._entries(path), post, path)
+             if action == "count":
+                 return Response(200, str(count).encode(), headers)
+             body = "".join("\t".join(e) + "\r\n" for e in listed) or "\r\n"
+diff --git a/pokegateway/dns_server.py b/pokegateway/dns_server.py
+index 7616977..31309af 100644
+--- a/pokegateway/dns_server.py
++++ b/pokegateway/dns_server.py
+@@ -84,8 +84,12 @@ class Resolver:
+             # AAAA / other types for our hosts: empty NOERROR so clients
+             # fall back to IPv4.
+             return build_response(packet, q_end, None)
+-        # Not one of ours and not catching all: log what we're forwarding so
+-        # we can see every host the console asks for.
++        # Not one of ours and not catching all.
++        if not getattr(self.cfg, "dns_forward", True):
++            # Authoritative-only mode for internet-facing servers: refuse, so
++            # this can't be abused as an open resolver.
++            log.debug("%s -> REFUSED", qname)
++            return build_response(packet, q_end, None, rcode=5)
+         log.info("%s -> (forwarded to %s)", qname, self.cfg.dns_upstream)
+         return await self.forward(packet, q_end)
+ 
+diff --git a/pokegateway/nas.py b/pokegateway/nas.py
+index abf4b58..5269bf3 100644
+--- a/pokegateway/nas.py
++++ b/pokegateway/nas.py
+@@ -90,6 +90,16 @@ class NAS:
+         # Minimal response, matching the Entralinked Gen 5 server: no "retry"
+         # and the credential only under "servicetoken" (extra fields appear to
+         # make the Gen 5 game reject the service-location step).
++        gamecd = post.get("gamecd", "")
++        if gamecd[:3] in ("ADA", "APA", "CPU", "IPG", "IPK") and svc in ("9000", "9001"):
++            # Gen 4 (DP/Pt/HGSS): the response AltWFC/Wiimmfi served for years.
++            ret = {"retry": "0", "returncd": "007", "statusdata": "Y",
++                   "svchost": self.public_host or "dls1.nintendowifi.net"}
++            if svc == "9000":
++                ret["token"] = token
++            else:
++                ret["servicetoken"] = token
++            return ret
+         if svc in ("9000", "9001"):
+             svchost = self.public_host or "dls1.nintendowifi.net"   # DLS1 / Mystery Gift
+         elif svc == "0000":
