@@ -75,6 +75,7 @@ class Config:
     qr_port: int = 27900
     natneg_port: int = 27901
     sb_port: int = 28910
+    peerchat_port: int = 6667
 
     gt4_port: int = 12400
     gt5_port: int = 12411  # plain port behind the SSL proxy listening on 12401
@@ -151,6 +152,7 @@ def load_config(path=None) -> Config:
     get("gamespy", "qr_port", int)
     get("gamespy", "natneg_port", int)
     get("gamespy", "sb_port", int)
+    get("gamespy", "peerchat_port", int)
 
     get("global_terminal", "gen4_port", int, "gt4_port")
     get("global_terminal", "gen5_port", int, "gt5_port")

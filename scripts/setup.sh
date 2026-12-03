@@ -52,7 +52,7 @@ fi
 # ---- 5. 방화벽 (Oracle 우분투 이미지는 기본으로 대부분 막혀 있음) -------------
 say "iptables 규칙 추가"
 add() { iptables -C INPUT "$@" 2>/dev/null || iptables -I INPUT 1 "$@"; }
-for p in 53 80 443 12400 12401 28910 29900 29901; do add -p tcp --dport "$p" -j ACCEPT; done
+for p in 53 80 443 6667 12400 12401 28910 29900 29901; do add -p tcp --dport "$p" -j ACCEPT; done
 for p in 53 27900 27901; do add -p udp --dport "$p" -j ACCEPT; done
 netfilter-persistent save >/dev/null 2>&1 || true
 

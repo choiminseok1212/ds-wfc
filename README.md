@@ -2,7 +2,7 @@
 
 melonDS / Delta에서 **Wi-Fi 클럽(배틀·교환)**, **GTS**, **이상한 소포**를 쓰기 위한 3~4인용 서버.
 
-- 본체: [PokeGateway](https://github.com/ScarlettHaze/PokeGateway) 커밋 `acf6f6a`
+- 본체: [PokeGateway](https://github.com/ScarlettHaze/PokeGateway) 커밋 `acf6f6a` + peerchat 추가
 - 추가 패치 (`PATCHES.diff`)
   1. DNS를 닌텐도 도메인에만 응답하도록 변경. 나머지는 거부 → 오픈 리졸버로 악용 불가
   2. 4세대 이상한 소포 응답을 AltWFC/Wiimmfi 방식으로 맞춤
@@ -29,6 +29,7 @@ DNS → 접속 테스트 → SSLv3/RC4 로그인 → 친구 등록(상호) → �
 | TCP | 28910 | Wi-Fi 클럽 방 목록 |
 | TCP | 29900 | 친구·접속 상태 |
 | TCP | 29901 | 플레이어 검색 |
+| TCP | 6667 | Wi-Fi 클럽 채팅(peerchat) |
 | UDP | 27900 | Wi-Fi 클럽 방 등록 |
 | UDP | 27901 | NAT 연결 (배틀·교환 P2P) |
 

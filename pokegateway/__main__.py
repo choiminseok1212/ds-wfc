@@ -7,7 +7,7 @@ import logging
 import signal
 
 from . import __version__, dns_server, global_terminal, gpcm, gpsp, http_server, \
-    matchmaking, natneg, tls_proxy
+    matchmaking, natneg, peerchat, tls_proxy
 from .app import WebApp
 from .config import load_config
 from .db import Database
@@ -56,6 +56,7 @@ async def run(config):
         return srv
     await launch("matchmaking", "%s/%s" % (config.qr_port, config.sb_port), start_mm())
     await launch("NATNEG", config.natneg_port, natneg.start(config.bind, config.natneg_port))
+    await launch("Peerchat", config.peerchat_port, peerchat.start(config))
     await launch("Global Terminal (Gen 4)", config.gt4_port,
                  global_terminal.start(db, config.bind, config.gt4_port, 4))
     await launch("Global Terminal (Gen 5)", config.gt5_port,
