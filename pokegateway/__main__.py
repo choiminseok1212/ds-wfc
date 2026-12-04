@@ -55,7 +55,11 @@ async def run(config):
         state["registry"] = registry
         return srv
     await launch("matchmaking", "%s/%s" % (config.qr_port, config.sb_port), start_mm())
-    await launch("NATNEG", config.natneg_port, natneg.start(config, public_ip))
+    async def start_natneg():
+        proto = await natneg.start(config, public_ip)
+        state["natneg"] = proto
+        return proto
+    await launch("NATNEG", config.natneg_port, start_natneg())
     await launch("Peerchat", config.peerchat_port, peerchat.start(config))
     await launch("Global Terminal (Gen 4)", config.gt4_port,
                  global_terminal.start(db, config.bind, config.gt4_port, 4))

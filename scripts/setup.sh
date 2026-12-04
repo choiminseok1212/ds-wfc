@@ -67,9 +67,11 @@ fi
 
 # ---- 7. config.ini --------------------------------------------------------
 cp config.example.ini config.ini
+ADMIN_TOKEN="$(openssl rand -hex 24)"
 sed -i -E \
   -e "s/^public_ip = .*/public_ip = $PUBLIC_IP/" \
   -e "s/^redirect_all = .*/redirect_all = false\nforward = false/" \
+  -e "s|^token =.*|token = $ADMIN_TOKEN|" \
   config.ini
 grep -q '^forward = false' config.ini || die "config.ini 작성 실패"
 
@@ -79,3 +81,4 @@ docker compose up -d --build
 sleep 5
 say "완료. 점검: sudo ./scripts/check.sh"
 say "두 폰의 DNS (1차·2차 모두): $PUBLIC_IP"
+say "관리자 패널: http://$PUBLIC_IP/admin  (토큰: $ADMIN_TOKEN)"

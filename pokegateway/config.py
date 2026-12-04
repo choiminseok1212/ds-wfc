@@ -91,6 +91,10 @@ class Config:
 
     game_keys: dict = field(default_factory=lambda: dict(DEFAULT_GAME_KEYS))
 
+    # Web admin panel at /admin. Disabled while blank; set a long random token
+    # to enable it. Served over plain HTTP, so treat the token as a secret.
+    admin_token: str = ""
+
     def resolved_public_ip(self) -> str:
         if self.public_ip and self.public_ip != "auto":
             return self.public_ip
@@ -168,6 +172,8 @@ def load_config(path=None) -> Config:
     get("global_terminal", "gen5_port", int, "gt5_port")
 
     get("dls1", "dir", str, "dls1_dir")
+
+    get("admin", "token", str, "admin_token")
 
     if parser.has_section("gamekeys"):
         for name, key in parser.items("gamekeys"):

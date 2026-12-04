@@ -2,6 +2,7 @@
 
 import logging
 
+from .admin import Admin
 from .dls1 import DLS1
 from .gamestats import Gamestats, pkvldt
 from .http_server import Response
@@ -19,6 +20,7 @@ class WebApp:
         self.gamestats = Gamestats(db)
         self.dls1 = DLS1(config.dls1_dir, db)
         self.pgl = PGL(db)
+        self.admin = Admin(config, db, state, self.dls1)
 
     async def __call__(self, req):
         host, path = req.host, req.path
@@ -34,6 +36,8 @@ class WebApp:
             return pkvldt(req)
         if path.startswith("/dsio/gw") or host.endswith("pokemon-gl.com") or host == "external":
             return self.pgl.handle(req)
+        if path == "/admin" or path.startswith("/admin/"):
+            return self.admin.handle(req)
         if path == "/":
             return self.status_page()
         return Response(404, b"Not found")
