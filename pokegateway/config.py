@@ -77,6 +77,13 @@ class Config:
     sb_port: int = 28910
     peerchat_port: int = 6667
 
+    # NAT-negotiation relay: ferry game traffic through the server when two
+    # consoles can't reach each other directly (phone emulators, symmetric
+    # carrier NAT). Opens relay_port_count UDP ports starting at relay_port_base.
+    natneg_relay: bool = True
+    relay_port_base: int = 27910
+    relay_port_count: int = 16
+
     gt4_port: int = 12400
     gt5_port: int = 12411  # plain port behind the SSL proxy listening on 12401
 
@@ -153,6 +160,9 @@ def load_config(path=None) -> Config:
     get("gamespy", "natneg_port", int)
     get("gamespy", "sb_port", int)
     get("gamespy", "peerchat_port", int)
+    get("gamespy", "natneg_relay", bool)
+    get("gamespy", "relay_port_base", int)
+    get("gamespy", "relay_port_count", int)
 
     get("global_terminal", "gen4_port", int, "gt4_port")
     get("global_terminal", "gen5_port", int, "gt5_port")

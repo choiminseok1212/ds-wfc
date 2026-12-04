@@ -5,6 +5,19 @@ cookie (session id). Once both sides (client index 0 and 1) are known, each
 is told the other's public address with a CONNECT packet.
 
 Packet layout: magic(6) version(1) type(1) cookie(4) ...
+
+Relay mode
+----------
+Phone emulators (melonDS/Delta) hide the emulated DS behind the emulator's
+internal NAT (libslirp), and mobile carriers add a symmetric carrier-grade
+NAT on top. Two such consoles can almost never punch a direct peer-to-peer
+hole, so the battle/trade link fails even though matchmaking succeeds.
+
+When relay mode is on, instead of telling each peer the *other* console's
+address, the server hands both peers the address of a dedicated relay UDP
+port it owns. Each console then sends its game traffic to the server, which
+forwards every datagram to the other console. The consoles never need to
+reach each other directly, so any NAT combination works.
 """
 
 import asyncio
@@ -24,6 +37,84 @@ NN_ADDRESS_CHECK, NN_ADDRESS_REPLY = 0x0A, 0x0B
 NN_NATIFY_REQUEST, NN_REPORT, NN_REPORT_ACK = 0x0C, 0x0D, 0x0E
 
 
+# ---------------------------------------------------------------------------
+# UDP relay
+# ---------------------------------------------------------------------------
+
+class RelayPort(asyncio.DatagramProtocol):
+    """One dedicated UDP port that ferries datagrams between two consoles.
+
+    The two consoles are identified purely by the source address their first
+    packets arrive from, so the relay works regardless of what external port
+    a symmetric NAT assigns (which is exactly where direct hole-punching
+    breaks down)."""
+
+    def __init__(self, port):
+        self.port = port
+        self.transport = None
+        self.cookie = None          # session that owns this port, or None if free
+        self.peers = []             # learned source addresses, at most 2
+        self.last_seen = 0.0
+
+    def connection_made(self, transport):
+        self.transport = transport
+
+    def reset(self):
+        self.cookie = None
+        self.peers = []
+        self.last_seen = 0.0
+
+    def datagram_received(self, data, addr):
+        self.last_seen = time.time()
+        if addr not in self.peers:
+            if len(self.peers) >= 2:
+                return                      # stray/third party - ignore
+            self.peers.append(addr)
+            log.info("relay:%d learned peer %s:%d (%d/2)",
+                     self.port, addr[0], addr[1], len(self.peers))
+        # Forward to the other known peer. Until both sides are known there is
+        # nothing to forward yet; the console retransmits, so early loss is fine.
+        for other in self.peers:
+            if other != addr:
+                self.transport.sendto(data, other)
+
+
+class RelayPool:
+    def __init__(self, ports):
+        self.ports = ports          # list[RelayPort]
+
+    def acquire(self, cookie):
+        """Return the relay port for this session, reusing or allocating one."""
+        for rp in self.ports:
+            if rp.cookie == cookie:
+                rp.last_seen = time.time()
+                return rp
+        for rp in self.ports:
+            if rp.cookie is None:
+                rp.reset()
+                rp.cookie = cookie
+                rp.last_seen = time.time()
+                return rp
+        # Everything busy: reclaim the least recently used port.
+        oldest = min(self.ports, key=lambda r: r.last_seen)
+        log.warning("relay pool exhausted; reclaiming port %d", oldest.port)
+        oldest.reset()
+        oldest.cookie = cookie
+        oldest.last_seen = time.time()
+        return oldest
+
+    def prune(self, timeout=120):
+        now = time.time()
+        for rp in self.ports:
+            if rp.cookie is not None and now - rp.last_seen > timeout:
+                log.info("relay:%d released (idle)", rp.port)
+                rp.reset()
+
+
+# ---------------------------------------------------------------------------
+# NAT negotiation
+# ---------------------------------------------------------------------------
+
 class Peer:
     def __init__(self):
         self.addrs = {}         # port type -> (ip, port)
@@ -32,9 +123,11 @@ class Peer:
 
 
 class NatNegProtocol(asyncio.DatagramProtocol):
-    def __init__(self):
+    def __init__(self, relay=None, public_ip=None):
         self.transport = None
-        self.sessions = {}      # cookie -> {"peers": {index: Peer}, "time": t, "sent": bool}
+        self.relay = relay              # RelayPool or None
+        self.public_ip = public_ip
+        self.sessions = {}      # cookie -> {"peers": {index: Peer}, "time": t}
 
     def connection_made(self, transport):
         self.transport = transport
@@ -55,6 +148,8 @@ class NatNegProtocol(asyncio.DatagramProtocol):
         for cookie, s in list(self.sessions.items()):
             if now - s["time"] > 60:
                 del self.sessions[cookie]
+        if self.relay is not None:
+            self.relay.prune()
 
     def handle(self, data, addr):
         rtype = data[7]
@@ -104,21 +199,33 @@ class NatNegProtocol(asyncio.DatagramProtocol):
 
         if len(s["peers"]) < 2:
             return
+
+        # Both peers present. Pick the target address each console should send
+        # its game traffic to: the shared relay port if relay mode is on,
+        # otherwise the other console's public address (direct hole punch).
+        relay_target = None
+        if self.relay is not None and self.public_ip:
+            rp = self.relay.acquire(cookie)
+            relay_target = (self.public_ip, rp.port)
+
         # (Re)send CONNECT to every peer that hasn't acknowledged yet; later
         # INITs may carry a better (game socket) address.
         for idx, me in s["peers"].items():
             if me.connected:
                 continue
-            for oidx, other in s["peers"].items():
-                if oidx == idx:
-                    continue
+            dest = me.addrs.get(1) or me.addrs.get(0) or next(iter(me.addrs.values()))
+            if relay_target is not None:
+                target = relay_target
+            else:
+                other = next(o for oi, o in s["peers"].items() if oi != idx)
                 target = self._game_addr(other)
-                dest = me.addrs.get(1) or me.addrs.get(0) or next(iter(me.addrs.values()))
-                pkt = bytearray(data[:12]) + socket.inet_aton(target[0]) + \
-                    struct.pack(">H", target[1]) + b"\x42\x00"
-                pkt[7] = NN_CONNECT
-                self.send(pkt, dest)
-                log.info("natneg: cookie %s peer %d -> %s:%d", cookie.hex(), idx, *target)
+            pkt = bytearray(data[:12]) + socket.inet_aton(target[0]) + \
+                struct.pack(">H", target[1]) + b"\x42\x00"
+            pkt[7] = NN_CONNECT
+            self.send(pkt, dest)
+            how = "relay" if relay_target is not None else "direct"
+            log.info("natneg: cookie %s peer %d -> %s:%d (%s)",
+                     cookie.hex(), idx, target[0], target[1], how)
 
     @staticmethod
     def _game_addr(peer):
@@ -134,8 +241,31 @@ class NatNegProtocol(asyncio.DatagramProtocol):
         return ip, port
 
 
-async def start(bind, port):
+async def start(config, public_ip):
     loop = asyncio.get_running_loop()
-    _, proto = await loop.create_datagram_endpoint(NatNegProtocol, local_addr=(bind, port))
-    log.info("NATNEG listening on udp %s:%d", bind, port)
+
+    relay = None
+    if getattr(config, "natneg_relay", True):
+        base = getattr(config, "relay_port_base", 27910)
+        count = getattr(config, "relay_port_count", 16)
+        ports = []
+        for p in range(base, base + count):
+            try:
+                _, rp = await loop.create_datagram_endpoint(
+                    lambda p=p: RelayPort(p), local_addr=(config.bind, p))
+                ports.append(rp)
+            except OSError as exc:
+                log.warning("relay port %d unavailable: %s", p, exc)
+        if ports:
+            relay = RelayPool(ports)
+            log.info("NATNEG relay on udp %s:%d-%d (%d ports)",
+                     config.bind, base, base + count - 1, len(ports))
+        else:
+            log.warning("NATNEG relay requested but no relay ports could bind; "
+                        "falling back to direct mode")
+
+    _, proto = await loop.create_datagram_endpoint(
+        lambda: NatNegProtocol(relay, public_ip),
+        local_addr=(config.bind, config.natneg_port))
+    log.info("NATNEG listening on udp %s:%d", config.bind, config.natneg_port)
     return proto

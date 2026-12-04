@@ -54,6 +54,9 @@ say "iptables 규칙 추가"
 add() { iptables -C INPUT "$@" 2>/dev/null || iptables -I INPUT 1 "$@"; }
 for p in 53 80 443 6667 12400 12401 28910 29900 29901; do add -p tcp --dport "$p" -j ACCEPT; done
 for p in 53 27900 27901; do add -p udp --dport "$p" -j ACCEPT; done
+# NAT-negotiation relay ports (natneg_relay): forward battle/trade traffic when
+# two consoles can't reach each other directly (phone emulators, carrier NAT).
+add -p udp --dport 27910:27925 -j ACCEPT
 netfilter-persistent save >/dev/null 2>&1 || true
 
 # ---- 6. 인증서 ------------------------------------------------------------
