@@ -22,7 +22,7 @@ import importlib.util
 import logging
 import os
 
-from . import __version__
+from . import __version__, giftgen
 from .http_server import Response
 
 log = logging.getLogger("admin")
@@ -30,6 +30,12 @@ log = logging.getLogger("admin")
 COOKIE = "pgadmin"
 DATE = "__date__"       # form value: hand out by DS-date rotation
 NONE = "__none__"       # form value: distribute nothing
+
+# Folders these apply to (Gen 4 games share the DP-style item gift format).
+GEN4_PREFIXES = ("ADA", "APA", "CPU", "IPG", "IPK")
+# Curated, verified-safe custom items (Gen-4 game index). Grow this list as
+# each item is confirmed to redeem correctly on hardware.
+STARTER_ITEM_IDS = [1, 2, 3, 4, 5, 6]   # Poke Balls (Master .. Net)
 
 
 def _page(title, body, headers=None):
@@ -97,6 +103,9 @@ class Admin:
             return self._login_page()
         if path == "/admin/gift" and req.method == "POST":
             self._set_gift(req)
+            return self._dashboard()
+        if path == "/admin/item" and req.method == "POST":
+            self._make_item(req)
             return self._dashboard()
         if path == "/admin/ban" and req.method == "POST":
             self._ban(req)
@@ -193,6 +202,48 @@ class Admin:
         else:
             log.warning("admin gift: unknown file %r for %s", gift, game)
 
+    def _item_name(self, item_id):
+        self._load_gift_info()
+        items = self._gi_data[1] if self._gi_data else {}
+        return items.get(item_id, "아이템 #%d" % item_id)
+
+    def _make_item(self, req):
+        f = req.form()
+        game = os.path.basename(f.get("game", ""))
+        try:
+            item_id = int(f.get("item", ""))
+        except ValueError:
+            return
+        if game not in self._games() or game[:3] not in GEN4_PREFIXES:
+            log.warning("admin item: bad game %r", game)
+            return
+        if item_id not in STARTER_ITEM_IDS:
+            log.warning("admin item: item %r not in allowed list", item_id)
+            return
+        fname = "custom_%d.myg" % item_id
+        folder = os.path.join(self.dls1.root, game)
+        try:
+            data = giftgen.make_item(item_id)
+            with open(os.path.join(folder, fname), "wb") as fh:
+                fh.write(data)
+            with open(os.path.join(folder, "_current.txt"), "w", encoding="latin-1") as fh:
+                fh.write(fname)
+            log.info("admin: generated+distributing %s (%s) for %s",
+                     fname, self._item_name(item_id), game)
+        except Exception as exc:
+            log.warning("admin item: generate failed: %s", exc)
+
+    def _item_form(self, game):
+        opts = "".join("<option value='%d'>%s</option>" % (i, html.escape(self._item_name(i)))
+                       for i in STARTER_ITEM_IDS)
+        return ("""<form method="post" action="/admin/item" style="margin-top:8px">
+<input type="hidden" name="game" value="%s">
+<label>커스텀 아이템 (실험적): <select name="item">%s</select></label>
+<button class="p" type="submit">생성·배포</button></form>
+<p style="font-size:12px;color:#777">선택한 아이템이 담긴 소포를 즉석에서 만들어 바로 배포해.
+앨범에 보이는 제목은 아직 템플릿(하늘피리)이지만 실제로 받는 건 선택한 아이템이야.</p>"""
+                % (html.escape(game), opts))
+
     # --------------------------------------------------------------- players
     def _ban(self, req):
         f = req.form()
@@ -254,6 +305,8 @@ class Admin:
                 desc = html.escape(self._describe(game, fname))
                 gift_html += self._gift_row(game, desc, fname, cur == fname)
             gift_html += "</table>"
+            if game[:3] in GEN4_PREFIXES:
+                gift_html += self._item_form(game)
 
         players = self.db.list_users()
         prows = ""
